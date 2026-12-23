@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://talon999999944-jpg.github.io/talone-style-lab/sitemap.xml

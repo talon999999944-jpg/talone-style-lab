@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talone Style Lab — 图片调色反推 · 71 式风格匹配</title>
+<meta name="description" content="上传一张图，本地反推它的调色结构：色板、冷青指数、暗调指数，并匹配 Talone 71 式电影调色风格，生成可复现的中英文提示词。图片不上传服务器。">
+<style>
+:root{--bg:#0c0e0f;--panel:#14181a;--line:#262d30;--text:#e8ecec;--muted:#8b979c;--accent:#6e8a8a;--accent2:#9fc4c0}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 18px 64px}
+header{padding:36px 0 22px;border-bottom:1px solid var(--line)}
+.kicker{letter-spacing:.35em;font-size:11px;color:var(--accent2);text-transform:uppercase}
+h1{font-size:clamp(30px,6vw,52px);font-weight:650;line-height:1.15;margin:10px 0}
+.sub{color:var(--muted);max-width:640px}
+.grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:22px}
+@media(min-width:860px){.grid{grid-template-columns:1.05fr .95fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+.drop{border:1.5px dashed #3a454a;border-radius:14px;padding:34px 16px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.on{border-color:var(--accent2);color:var(--text)}
+.drop b{color:var(--text);font-size:17px}
+#preview{width:100%;border-radius:12px;display:none;margin-top:14px}
+.palette{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}
+.sw{flex:1;min-width:64px}
+.sw i{display:block;height:52px;border-radius:10px;border:1px solid var(--line)}
+.sw span{font-size:11px;color:var(--muted)}
+.meter{margin:12px 0}
+.meter label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.bar{height:6px;background:#222a2d;border-radius:99px;overflow:hidden;margin-top:5px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0;transition:width .6s}
+.match{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.match b{font-size:16px}.score{float:right;color:var(--accent2);font-weight:700}
+.match p{color:var(--muted);font-size:13.5px}
+textarea{width:100%;background:#0f1315;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:110px;font:13.5px/1.65 ui-monospace,Menlo,monospace}
+button{background:var(--text);color:#0c0e0f;border:0;border-radius:99px;padding:9px 18px;font-weight:650;cursor:pointer;margin:10px 8px 0 0}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+h2{font-size:20px;margin:34px 0 6px}
+.note{color:var(--muted);font-size:13.5px}
+.search{width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:99px;padding:12px 18px;margin:14px 0;font-size:15px}
+.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.lib .match{margin:0}
+footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.empty{color:var(--muted);padding:18px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">Talone Style Lab</div>
+  <h1>一张图，反推它的调色。</h1>
+  <p class="sub">上传参考图，本地解析色板与光影结构，匹配 Talone 71 式电影调色风格，生成可复现的中英文提示词。图片只在你的浏览器里处理，不上传服务器。</p>
+</header>
+
+<div class="grid">
+  <section class="card">
+    <div class="drop" id="drop"><b>点击或拖入图片</b><br>JPG / PNG / WebP · 本地处理，不上传</div>
+    <input type="file" id="file" accept="image/*" hidden>
+    <img id="preview" alt="参考图预览">
+    <div class="palette" id="palette"></div>
+    <div id="meters"><p class="empty">还没有图。先丢一张你喜欢的参考图进来。</p></div>
+  </section>
+
+  <section class="card">
+    <h3>最接近的 Talone 风格</h3>
+    <div id="matches"><p class="empty">分析后这里给出 Top 3 匹配与理由。</p></div>
+    <h3 style="margin-top:18px">可复现提示词</h3>
+    <textarea id="prompt" readonly placeholder="分析后自动生成：中文调色描述 + English prompt + 参数建议"></textarea>
+    <button id="copy">复制提示词</button>
+    <button class="ghost" id="download">下载分析卡 (.md)</button>
+    <p class="note" id="copied"></p>
+  </section>
+</div>
+
+<section class="card" style="margin-top:22px">
+  <h3>想要全部 71 式的完整提示词？</h3>
+  <p class="note" style="margin:8px 0">这个工具免费反推结构；Talone 冷青电影调色 Skill 含 71 式完整中英文提示词、参数表与诊断流程，装进你的 AI 助手就能直接套用。</p>
+  <a href="https://www.agensi.io/skills/talone-color-grading-pro" target="_blank" rel="noopener"><button>获取 Talone 调色 Skill · $9.9</button></a>
+</section>
+
+<h2>71 式风格库</h2>
+<p class="note">免费橱窗：全部风格名与调色描述公开可查。每式完整中英文提示词与参数在 Talone 调色 Skill 里。</p>
+<input class="search" id="search" placeholder="搜风格：冷青 / 胶片 / 暗调 / 青橙 / 暖金…">
+<div class="lib" id="lib"></div>
+
+<h2>常见问题</h2>
+<p class="note"><b style="color:var(--text)">如何反推一张图片的调色？</b> 把参考图拖进上面的工具，它会解析色板、冷青指数、暗部占比与对比度，匹配最接近的电影调色风格，并生成可复现的提示词与参数建议。</p>
+<p class="note" style="margin-top:8px"><b style="color:var(--text)">冷青电影感的参数怎么调？</b> 起点：曝光 -0.3 EV、低饱和 -10~-20、色温向冷、暗部带青且干净下沉、高光克制。工具会按你的参考图给出具体起点值。</p>
+<p class="note" style="margin-top:8px"><b style="color:var(--text)">图片会被上传吗？</b> 不会。全部分析在你的浏览器本地完成，图片不离开设备。</p>
+
+<footer>Talone Style Lab · 冷青电影调色体系 · 本地分析，隐私不出浏览器</footer>
+</div>
+
+<script>
+const STYLES=[
+["沉寂冰青雾","cold dark lowSat fog","冷青灰浓雾，低饱和，暗部下沉"],
+["电影冷青色","cold lowSat film","低饱和冷青，天空灰青，暗部干净下沉"],
+["日光胶片色","bright film blue warm","青蓝天空+浓厚暗部，暖棕对冲"],
+["字幕电影感","dark warm film contrast","深炭灰压暗，暖琥珀光斑，黑位近黑"],
+["日光徕卡深影","contrast dark saturated","大面积碳黑深影，强对比高密度色彩"],
+["硬光深影色","bright contrast saturated","硬光强对比，蓝天干净，色彩密度高"],
+["日光电影胶卷","tealOrange film warm","青绿天空×琥珀暖金，柔金 Bloom"],
+["模拟蒙版修图","cold warm contrast","深青蓝+暖棕冷暖对冲，分区控光"],
+["雾隐深渊黑","dark mono lowSat","极致暗黑，大幅欠曝，黑位近纯黑"],
+["深沉复古暖棕胶片","warm dark lowSat film","低饱和深棕，暗部扎实，微弱丁达尔光"],
+["暗金缎光","dark warm gold","深暗底托微光，暖调灯光点"],
+["深青琥珀","tealOrange dark","暗部青、受光面暖，冷暖对冲"],
+["橙光深影","dark warm gold contrast","局部夕阳橙金，其余沉入深影"],
+["墨色雾场","cold dark lowSat green fog","灰绿雾场，低饱和孤独感"],
+["秋日暗金森林","warm gold dark","暖金+深影，暗金质感"],
+["机车佬的提示词","dark mono contrast","纯黑棚低调光，顶部聚光"],
+["高端画册光影","warm bright lowSat","中性克制，法式画册感"],
+["蒙版塑光塑影","cold warm","青调街景+暖黄点缀，Dodge & Burn"],
+["夜色低调青橙","tealOrange dark lowSat","深青底+暖橙灯光，复古克制"],
+["AI去灰直出感","bright saturated blue","去灰提亮，亮蓝天，纯净真实"],
+["旧色温润胶片","warm film bright","旧色暖调，暖黄怀旧"],
+["AI原片增强","bright saturated","尊重原片去灰提亮通透"],
+["墨青潮湿感","cold dark mono","墨青底剪影，背景近纯黑"],
+["旧金褐调深影","warm dark gold lowSat","暖色只留受光面，暗金陈旧"],
+["橙青雾染","tealOrange fog","深青绿冷雾×暖橙光对冲"],
+["暖青街头慢门","cold warm","冷暖交错傍晚街头，慢门拖影"],
+["奶油青灰负片","cold contrast film","奶油光感+青灰暗部，细密颗粒"],
+["青白低阳深影","cold bright dark contrast","高亮青白天空+深青黑背光"],
+["日光柯达感胶片","film bright warm","浅水青蓝，高光暖奶油，细密颗粒"],
+["冷青灰电影感","cold lowSat warm","冷青灰+赭石暖调，暮色蓝调"],
+["暮金光影","cold warm gold dark","偏冷深灰底+暮金光影"],
+["美式复古胶片","warm film bright","美式复古暖调，明亮暖黄"],
+["晨光金秋","warm gold bright","晨光金黄，长阴影"],
+["暗色高彩","dark saturated contrast","暗环境托举局部高彩焦点"],
+["暮色琥珀","cold warm dark gold","冷进阴影、暖在受光面"],
+["黑橙色调","dark warm contrast","纪实夜景黑橙"],
+["发闷照片提通透","bright blue","提亮通透，蓝调街景"],
+["暖金阳光色","warm bright gold","蜂蜜黄柔金，曝光明亮"],
+["黄金时刻","warm gold bright","金黄琥珀，低角度长阴影"],
+["清透薄荷","cold bright lowSat green","浅天青茶青绿，清浅干净"],
+["日系纪实柔和色","bright lowSat","曝光偏亮，高光柔和，日系纪实"],
+["人像清透白开水","bright lowSat green","人像明亮通透，白绿干净"],
+["Classic Chrome 复刻","lowSat cold film","克制沉稳，暗部冷调有层次"],
+["黑灰冷调","mono cold lowSat dark","炭灰+光影叙事，沉静疏离"],
+["通用蓝调","cold blue dark","深邃蓝调主导，安静忧郁"],
+["复古苔青胶片","green bright film warm","苔青绿+暖调，高光保留云层"],
+["业务卷400 暖调","warm lowSat film","工业暖灰，克制参数感"],
+["墨青碎金","cold warm gold dark","墨青水面+落日暖金对冲"],
+["陶土暖灰","warm lowSat bright","低饱和陶土暖灰，松弛高级"],
+["薄雾灰蓝","cold lowSat fog bright","薄雾灰蓝，降对比与饱和"],
+["高饱通透晴天","bright saturated","高饱和晴天，极致通透"],
+["奥林巴斯橄榄绿","green lowSat cold","温润低饱橄榄绿，清冷青调"],
+["胶片青橙","tealOrange film","胶片青橙，街拍风光通用"],
+["复古胶片感","warm film lowSat","暖棕+褪色青绿，温润颗粒"],
+["柯达 Gold","warm film bright","柯达 Gold 暖调，颗粒自然"],
+["石墨青暗调","cold dark lowSat","石墨灰青，暗部通透冷蓝"],
+["侘寂深灰","dark mono lowSat","低曝光深黑灰，极简侘寂"],
+["人文纪实浓郁色调","saturated contrast warm","色彩浓郁厚重，光影硬朗"],
+["哈苏色调","bright lowSat","纯净本真，无浓烈滤镜色"],
+["电影青橙","tealOrange bright contrast","阴影青绿、高光暖橙"],
+["暖棕暗调","warm dark lowSat","深棕咖啡黑灰，安静克制"],
+["蓝调电影感","cold blue dark lowSat","蓝调黄昏，深青蓝，安静忧郁"],
+["暗调墨绿花朵","dark green contrast","背景压暗墨绿，主体提亮"],
+["复古梦幻胶片","warm film gold cold","暖红琥珀，高光暖橙、阴影深青蓝"],
+["超写实电影级增强","bright saturated contrast","光影色彩显著增强"],
+["马卡龙富士C200","bright lowSat film","低饱和奶油调，浅青粉彩"],
+["超写实电影级重构","bright saturated warm","层次增强，画面被唤醒"],
+["复古金光宿命感","warm gold bright","强丁达尔上帝光，暖金神圣"],
+["富士暖青色胶片","cold warm film","天空冷青蓝、地面暖橙，颗粒光晕"],
+["通透广告大片","bright saturated green","明亮通透，高饱和黄绿"],
+["加油站黄昏","cold warm tealOrange","青调天空+暖黄橙灯光，暮色街景"]];
+
+const $=id=>document.getElementById(id);
+const drop=$("drop"),file=$("file");
+drop.onclick=()=>file.click();
+file.onchange=()=>file.files[0]&&load(file.files[0]);
+["dragover","dragleave","drop"].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.toggle("on",e==="dragover");if(e==="drop"&&ev.dataTransfer.files[0])load(ev.dataTransfer.files[0]);}));
+
+let lastCard="";
+function load(f){
+  const url=URL.createObjectURL(f),img=new Image();
+  img.onload=()=>{const p=$("preview");p.src=url;p.style.display="block";analyze(img);};
+  img.src=url;
+}
+function hex(r,g,b){return "#"+[r,g,b].map(v=>Math.round(v).toString(16).padStart(2,"0")).join("").toUpperCase();}
+function analyze(img){
+  const S=140,c=document.createElement("canvas"),x=c.getContext("2d");
+  c.width=S;c.height=Math.max(1,Math.round(S*img.height/img.width));
+  x.drawImage(img,0,0,c.width,c.height);
+  const d=x.getImageData(0,0,c.width,c.height).data;
+  let n=0,sr=0,sg=0,sb=0,sl=0,sl2=0,ssat=0,shadow=0,high=0,shR=0,shG=0,shB=0,shN=0,hiR=0,hiG=0,hiB=0,hiN=0;
+  const buckets={};
+  for(let i=0;i<d.length;i+=16){
+    const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(0.2126*r+0.7152*g+0.0722*b);
+    n++;sr+=r;sg+=g;sb+=b;sl+=l;sl2+=l*l;ssat+=mx? (mx-mn)/mx:0;
+    if(l<64){shadow++;shR+=r;shG+=g;shB+=b;shN++;}
+    if(l>192){high++;hiR+=r;hiG+=g;hiB+=b;hiN++;}
+    const k=[r,g,b].map(v=>v>>5).join(",");
+    buckets[k]=buckets[k]||{c:0,r:0,g:0,b:0};const o=buckets[k];o.c++;o.r+=r;o.g+=g;o.b+=b;
+  }
+  const mean=sl/n,sd=Math.sqrt(Math.max(0,sl2/n-mean*mean));
+  const m={
+    bright:Math.round(mean/255*100),
+    sat:Math.round(ssat/n*100),
+    contrast:Math.min(100,Math.round(sd/90*100)),
+    shadow:Math.round(shadow/n*100),
+    high:Math.round(high/n*100),
+    temp:Math.round(((sr-sb)/n)/80*100), // +warm -cold
+    teal:shN?Math.round(((shG+shB)/2-shR)/shN/60*100):0
+  };
+  const palette=Object.values(buckets).sort((a,b)=>b.c-a.c).slice(0,5)
+    .map(o=>hex(o.r/o.c,o.g/o.c,o.b/o.c));
+  $("palette").innerHTML=palette.map(h=>`<div class="sw"><i style="background:${h}"></i><span>${h}</span></div>`).join("");
+  const meters=[["亮度",m.bright],["饱和度",m.sat],["对比度",m.contrast],["暗部占比",m.shadow],["高光占比",m.high],
+    ["冷青指数（暗部）",Math.max(0,Math.min(100,50+m.teal))],["色温倾向（右=暖）",Math.max(0,Math.min(100,50+m.temp))]];
+  $("meters").innerHTML=meters.map(([k,v])=>`<div class="meter"><label><span>${k}</span><span>${v}</span></label><div class="bar"><i style="width:${v}%"></i></div></div>`).join("");
+  const top=match(m);
+  $("matches").innerHTML=top.map(([s,score,why])=>`<div class="match"><span class="score">${score}%</span><b>${s[0]}</b><p>${s[2]}</p><p>匹配理由：${why}</p></div>`).join("");
+  const prompt=makePrompt(m,palette,top[0][0]);
+  $("prompt").value=prompt;
+  lastCard=`# Talone Style Lab 分析卡\n\n- 色板：${palette.join(" ")}\n- 亮度 ${m.bright} / 饱和 ${m.sat} / 对比 ${m.contrast} / 暗部 ${m.shadow}% / 冷青指数 ${50+m.teal}\n- Top 匹配：${top.map(t=>t[0][0]+" "+t[1]+"%").join("、")}\n\n${prompt}\n`;
+}
+function match(m){
+  const want=[];
+  if(m.temp<-8)want.push("cold"); if(m.temp>10)want.push("warm");
+  if(m.bright<38||m.shadow>35)want.push("dark"); if(m.bright>58)want.push("bright");
+  if(m.sat<32)want.push("lowSat"); if(m.sat>48)want.push("saturated");
+  if(m.contrast>52)want.push("contrast");
+  if(m.teal>8&&m.temp>-15)want.push("tealOrange");
+  return STYLES.map(s=>{
+    const tags=s[1].split(" "),hit=want.filter(w=>tags.includes(w));
+    const score=Math.round(45+55*(want.length?hit.length/want.length:0.5)-Math.abs(tags.length-hit.length)*2);
+    return [s,Math.max(30,Math.min(97,score)),hit.join(" / ")||"整体气质接近"];
+  }).sort((a,b)=>b[1]-a[1]).slice(0,3);
+}
+function makePrompt(m,palette,style){
+  const tone=m.temp<-8?"冷青主导":m.temp>10?"暖调主导":"冷暖对冲";
+  const light=m.bright<38?"低调暗部、大面积深影":m.bright>58?"明亮通透、高光柔和":"中间调扎实、明暗分层";
+  const sat=m.sat<32?"低饱和、克制":m.sat>48?"色彩密度高":"中低饱和";
+  const ev=m.bright<38?"-0.3 ~ -0.7 EV":m.bright>58?"+0.2 EV":"0 EV 附近";
+  return `【中文】${style[0]}方向：${tone}，${light}，${sat}；参考色板 ${palette.join(" ")}；暗部${m.teal>8?"带青、干净下沉":"保持中性深灰"}，高光${m.temp>10?"暖金柔光":"冷白克制"}，细密胶片颗粒，保留真实皮肤与材质纹理，不要塑料感、不要磨皮。
+【English】${tone==="冷青主导"?"muted teal-cyan cinematic grade":tone==="暖调主导"?"warm cinematic film grade":"teal and orange cinematic grade"}, ${m.bright<38?"low-key, deep clean shadows":m.bright>58?"bright and airy, soft highlights":"balanced midtones"}, ${m.sat<32?"desaturated, restrained color":"rich color density"}, palette ${palette.join(" ")}, fine film grain, real skin and material texture, no plastic look, no beauty smoothing.
+【参数建议】曝光 ${ev} · 对比 ${m.contrast>52?"保持强对比、黑位压实":"对比 -5 ~ -15、黑位微压"} · 饱和 ${m.sat<32?"-10 ~ -20":"-5 左右"} · 色温 ${m.temp<-8?"向冷 -300K":"向暖 +200K"}（起点值，按原图微调）`;
+}
+$("copy").onclick=async()=>{await navigator.clipboard.writeText($("prompt").value);$("copied").textContent="已复制，去生图工具或修图软件里试。";};
+$("download").onclick=()=>{
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([lastCard||$("prompt").value],{type:"text/markdown"}));
+  a.download="talone-style-lab-分析卡.md";a.click();
+};
+function renderLib(q=""){
+  const list=STYLES.filter(s=>(s[0]+s[2]+s[1]).toLowerCase().includes(q.toLowerCase()));
+  $("lib").innerHTML=list.map(s=>`<div class="match"><b>${s[0]}</b><p>${s[2]}</p></div>`).join("")||'<p class="empty">没找到，换个关键词。</p>';
+}
+$("search").oninput=e=>renderLib(e.target.value);
+renderLib();
+</script>
+</body>
+</html>
