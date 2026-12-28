@@ -155,6 +155,7 @@ textarea{margin-top:8px;min-height:176px;width:100%;resize:vertical;border-radiu
 .ansbox .a{margin-top:8px;font-size:18px;font-weight:600;line-height:1.625;word-break:break-word}
 /* 错题本 */
 .wrong-wrap{margin-top:20px}
+.wrong-wrap .chap{margin-top:0;margin-bottom:16px}
 .wrong-list{margin-top:16px;display:grid;gap:12px}
 .witem{border-radius:var(--radius);background:#fff;padding:16px 20px}
 .witem .wt1{font-size:12px;font-weight:500;color:var(--accent)}
@@ -233,7 +234,7 @@ function load(){try{return JSON.parse(localStorage.getItem(LS))||{}}catch(e){ret
 S.progress=S.progress||{};S.wrong=S.wrong||[];S.drafts=S.drafts||{};S.scores=S.scores||{};S.queues=S.queues||{};
 if(!S.stats){S.stats={};for(const k of["ai","sx"]){const qs=DATA[k].filter(q=>S.progress[q.id]&&S.progress[q.id].done);S.stats[k]={att:qs.length,ok:qs.filter(q=>S.progress[q.id].correct).length}}}
 function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
-let subject="sx",typeF="全部",chapF="全部章节",view="quiz",wrongMode=false,confirmReset=false,confirmClear=false,notice="";
+let subject="sx",typeF="全部",chapF="全部章节",view="quiz",wrongMode=false,wrongTypeF="全部",wrongLabel="",confirmReset=false,confirmClear=false,notice="";
 let queue=[],qi=0,cur=null,sel=new Set(),graded=false,showRef=false,fillVal="",fillShown=false;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -279,7 +280,7 @@ function markDone(q,correct,count=true){
   save();
 }
 function renderBar(){
-  $("subjects").innerHTML='<div class="seg">'+[["ai","人工智能通识",239],["sx","思想道德与法治",256]].map(([k,t,n])=>
+  $("subjects").innerHTML='<div class="seg">'+[["ai","人工智能通识",DATA.ai.length],["sx","思想道德与法治",DATA.sx.length]].map(([k,t,n])=>
     `<button class="${subject===k?'on':''}" onclick="setSubject('${k}')">${t} <span class="n num">${n}题</span></button>`).join("")+'</div>';
   const tot=allQ().length,done=allQ().filter(q=>S.progress[q.id]&&S.progress[q.id].done).length;
   const st=S.stats[subject],rate=st.att?Math.round(st.ok/st.att*100):0;
@@ -302,7 +303,9 @@ function renderBar(){
     else{const l=filtered(),d=l.filter(q=>S.progress[q.id]&&S.progress[q.id].done).length;desc=`${CHAP_FULL[chapF]} · 已刷 ${d} / ${l.length} 题`}
     ch.innerHTML=`<div class="chap"><div class="chap-head"><b>按章节刷</b><span>${esc(desc)}</span></div><div class="chap-grid">`+
       ["全部章节",...CHAPTERS].map(c=>{
-        const n=allQ().filter(q=>(typeF==="全部"||q.type===typeF)&&(c==="全部章节"||chapOf(q)===c)).length;
+        const n=view==="wrong"
+          ? wrongAll().filter(q=>(wrongTypeF==="全部"||q.type===wrongTypeF)&&(c==="全部章节"||chapOf(q)===c)).length
+          : allQ().filter(q=>(typeF==="全部"||q.type===typeF)&&(c==="全部章节"||chapOf(q)===c)).length;
         return `<button class="${chapF===c?'on':''} ${n===0?'zero':''}" onclick="setChap('${c}')">${c} <span class="n num">${n}</span></button>`}).join("")+'</div></div>';
   }else ch.innerHTML="";
   const sb=$("sumbar");
@@ -341,7 +344,7 @@ function render(){
   const q=cur,list=filtered(),hidden=Math.max(0,list.length-queue.length);
   const sc=S.scores[q.id];
   let pos=`第 ${qi+1} / ${queue.length} 题`;
-  if(wrongMode)pos+=` · 共 ${queue.length} 题${chapF!=="全部章节"?" · "+chapF:""} · 错题重刷`;
+  if(wrongMode)pos+=` · 共 ${queue.length} 题${wrongLabel?" · "+wrongLabel:""} · 错题重刷`;
   else if(hidden>0)pos+=` · 共 ${list.length} 题`;
   else pos+=" · 本轮不重复";
   let h=`<div class="card"><div class="tags"><span class="tag type">${esc(q.type)}</span>${q.kp?`<span class="tag kp">${esc(q.kp)}</span>`:""}`;
@@ -515,10 +518,11 @@ function override(i,v){
   S.scores[q.id].overrides[i]=v;save();render();
 }
 /* ---- 交互 ---- */
-function setSubject(k){subject=k;typeF="全部";chapF="全部章节";view="quiz";wrongMode=false;confirmReset=false;buildQueue()}
+function setSubject(k){subject=k;typeF="全部";chapF="全部章节";view="quiz";wrongMode=false;wrongTypeF="全部";confirmReset=false;buildQueue()}
 function setType(t){typeF=t;view="quiz";wrongMode=false;buildQueue()}
+function setWrongType(t){wrongTypeF=t;render()}
 function setChap(c){chapF=c;if(view!=="wrong"){view="quiz";wrongMode=false;buildQueue()}else render()}
-function toggleWrong(){view=view==="wrong"?"quiz":"wrong";wrongMode=false;if(view==="quiz")buildQueue();else render()}
+function toggleWrong(){view=view==="wrong"?"quiz":"wrong";wrongMode=false;wrongTypeF="全部";if(view==="quiz")buildQueue();else render()}
 function reshuffle(){
   wrongMode=false;
   const key=queueKey();delete S.queues[key];
@@ -561,16 +565,30 @@ function doReset(){
   Object.keys(S.queues).forEach(k=>{if(k.startsWith(subject+"|"))delete S.queues[k]});
   S.stats[subject]={att:0,ok:0};confirmReset=false;save();buildQueue();
 }
-function wrongItems(){
+const WRONG_TYPE_ORDER=["单选题","多选题","判断题","填空题","简答题","材料分析题","论述题"];
+function wrongAll(){
   return S.wrong.filter(id=>subjOf(id)===subject)
-    .map(id=>allQ().find(q=>q.id===id)).filter(Boolean)
-    .filter(q=>subject!=="sx"||chapF==="全部章节"||chapOf(q)===chapF||isEssay(q)&&chapF==="全部章节");
+    .map(id=>allQ().find(q=>q.id===id)).filter(Boolean);
+}
+const wrongInChap=q=>subject!=="sx"||chapF==="全部章节"||chapOf(q)===chapF;
+function wrongItems(){
+  return wrongAll().filter(q=>wrongInChap(q)&&(wrongTypeF==="全部"||q.type===wrongTypeF))
+    .sort((a,b)=>WRONG_TYPE_ORDER.indexOf(a.type)-WRONG_TYPE_ORDER.indexOf(b.type));
 }
 function renderWrong(){
   const items=wrongItems();
-  const allWrong=S.wrong.filter(id=>subjOf(id)===subject).length;
+  const allWrong=wrongAll().length;
+  const inChap=wrongAll().filter(wrongInChap);
+  const filterLab=[wrongTypeF!=="全部"?wrongTypeF:"",subject==="sx"&&chapF!=="全部章节"?chapF:""].filter(Boolean).join(" · ");
   let h='<div class="wrong-wrap">';
-  if(items.length)h+=`<button class="mainbtn" style="margin-top:0" onclick="startWrong()">随机刷错题（${items.length} 道${subject==="sx"&&chapF!=="全部章节"?" · "+chapF:""}）</button>`;
+  if(allWrong){
+    const wtypes=typesOf();
+    h+=`<div class="chap"><div class="chap-head"><b>按题型归类</b><span>${filterLab?esc(filterLab)+" · ":""}共 ${items.length} 道错题</span></div><div class="chap-grid">`+
+      wtypes.map(t=>{
+        const n=t==="全部"?inChap.length:inChap.filter(q=>q.type===t).length;
+        return `<button class="${wrongTypeF===t?'on':''} ${n===0?'zero':''}" onclick="setWrongType('${t}')">${typeLab(t)} <span class="n num">${n}</span></button>`}).join("")+'</div></div>';
+  }
+  if(items.length)h+=`<button class="mainbtn" style="margin-top:0" onclick="startWrong()">随机刷错题（${items.length} 道${filterLab?" · "+esc(filterLab):""}）</button>`;
   if(items.length){
     h+='<div class="wrong-list">'+items.map(q=>{
       const sc=S.scores[q.id],pl=q.type==="简答题"?6:11;
@@ -582,9 +600,9 @@ function renderWrong(){
         <div class="wact"><button class="go" onclick="jumpTo('${q.id}')">${isEssay(q)?"默写这道":"刷这道"}</button>
         <button class="rm" onclick="removeWrong('${q.id}')">移出错题本</button></div>
       </div>`}).join("")+"</div>";
-  }else if(allWrong&&subject==="sx"&&chapF!=="全部章节"){
-    h+=`<div class="empty"><h2>${chapF}没有错题</h2><p>这一章的题都答对了，继续保持。</p>
-      <div class="acts"><button class="pri" onclick="setChap('全部章节')">看全部章节错题</button></div></div>`;
+  }else if(allWrong){
+    h+=`<div class="empty"><h2>这个组合没有错题</h2><p>${esc(filterLab)}的错题已经清空了，换个题型或章节继续。</p>
+      <div class="acts">${wrongTypeF!=="全部"?`<button class="pri" onclick="setWrongType('全部')">看全部题型错题</button>`:""}${subject==="sx"&&chapF!=="全部章节"?`<button class="${wrongTypeF!=="全部"?"sec":"pri"}" onclick="setChap('全部章节')">看全部章节错题</button>`:""}</div></div>`;
   }else{
     h+=`<div class="empty"><h2>错题本是空的</h2><p>${subject==="sx"?"答错或自评「没记住」的题会自动收进来，考前集中重刷。":"答错的题会自动收进来，考前集中重刷。"}<br>先去随机刷几道吧。</p>
       <div class="acts"><button class="pri" onclick="toggleWrong()">开始刷题</button></div></div>`;
@@ -593,6 +611,7 @@ function renderWrong(){
 }
 function startWrong(){
   const items=wrongItems();if(!items.length)return;
+  wrongLabel=[wrongTypeF!=="全部"?wrongTypeF:"",subject==="sx"&&chapF!=="全部章节"?chapF:""].filter(Boolean).join(" · ");
   queue=shuffle(items);qi=0;view="quiz";wrongMode=true;setCur();
 }
 function removeWrong(id){S.wrong=S.wrong.filter(x=>x!==id);save();render()}
